@@ -172,3 +172,11 @@ cython_debug/
 
 # PyPI configuration file
 .pypirc
+
+# Generated analysis outputs
+results/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+

@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ecg-wavelet-analysis"
+version = "1.0.0"
+description = "Comparative time-frequency analysis of Premature Ventricular Contractions (PVCs) and Normal ECG beats using FFT, STFT, and Continuous Wavelet Transform (CWT)."
+readme = "README.md"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.10"
+authors = [
+    { name = "Gabriel Paludeto", email = "paludeto@alunos.utfpr.edu.br" },
+    { name = "Gabriel Oliveira de Jesus", email = "gabrieljesus@alunos.utfpr.edu.br" },
+    { name = "Julia Romanetto dos Santos", email = "juliaromanetto@alunos.utfpr.edu.br" },
+]
+dependencies = [
+    "matplotlib>=3.8,<4.0",
+    "numpy>=1.26,<3.0",
+    "PyWavelets>=1.5,<2.0",
+    "scipy>=1.12,<2.0",
+    "wfdb>=4.1,<6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+ecg-analysis = "ecg_analysis.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-v"
