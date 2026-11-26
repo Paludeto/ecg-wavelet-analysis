@@ -39,8 +39,8 @@ Using records from the **MIT-BIH Arrhythmia Database** (360 Hz), the project com
 - **Robust Beat Alignment**: Combines `wfdb`'s XQRS detector with greedy one-to-one nearest-neighbor matching (default ±50 ms tolerance) against PhysioNet `.atr` annotations, achieving 96%–100% beat recovery (plus an optional `--use-reference` mode).
 - **Decoupled Signal Processing API**: Pure, testable functions (`compute_morphology`, `compute_fft`, `compute_stft`, `compute_cwt`, `compare_record`) cleanly separated from data loading and plotting.
 - **Automated Reporting**: Generates publication-ready PNG figures (individual panels + 2×3 summary dashboard) alongside structured `metrics_summary.json` and `metrics_summary.csv` exports in `results/`.
-- **Offline-Ready with Auto-Download**: Includes all 48 cleaned MIT-BIH records locally in `db/` for immediate offline execution, with an optional `--download` fallback via PhysioNet.
-- **Tested & Maintainable**: Full `pytest` unit and integration suite verifying signal-processing accuracy, edge cases, plotting, and CLI execution.
+- **On-Demand Dataset Download**: Raw MIT-BIH files are **not** bundled in Git; missing records are automatically downloaded from PhysioNet into `db/` on first run (or prefetched upfront via `--download-only`).
+- **Tested & Maintainable**: Self-contained `pytest` unit and integration suite (no dataset required to run tests) verifying signal-processing accuracy, edge cases, plotting, and CLI execution.
 
 ---
 
@@ -91,7 +91,7 @@ Default pipeline output across four representative MIT-BIH records (`python src/
 
 ```text
 ecg-wavelet-analysis/
-├── db/                         # Cleaned MIT-BIH Arrhythmia Database (48 records: .dat, .hea, .atr)
+├── db/                         # Auto-downloaded MIT-BIH records (gitignored; fetched from PhysioNet)
 ├── docs/
 │   └── images/                 # Curated showcase figures for documentation
 ├── src/
@@ -99,12 +99,13 @@ ecg-wavelet-analysis/
 │   └── ecg_analysis/
 │       ├── __init__.py         # Public package API
 │       ├── __main__.py         # Module runner (python -m ecg_analysis)
-│       ├── entry.py            # ECGEntry loader, XQRS detection, tolerance matching & windowing
+│       ├── entry.py            # ECGEntry loader, PhysioNet downloader, XQRS matching & windowing
 │       ├── analysis.py         # Morphology, FFT, STFT, and CWT computations
 │       ├── plotting.py         # Publication-ready Matplotlib figures and dashboard
 │       └── cli.py              # Command-line interface & JSON/CSV export
 ├── tests/
-│   ├── test_entry.py           # Record loading, matching, and window extraction tests
+│   ├── conftest.py             # Self-contained synthetic WFDB ECG test fixture
+│   ├── test_entry.py           # Record loading, downloader, matching, and window tests
 │   ├── test_analysis.py        # Synthetic & MIT-BIH spectral/time-frequency tests
 │   └── test_plotting_and_cli.py# Headless rendering & CLI end-to-end tests
 ├── pyproject.toml              # Package metadata, console script, and pytest configuration
@@ -148,7 +149,7 @@ pip install -e ".[dev]"
 
 ### Command-Line Interface
 
-Run the default comparative study (records `100`, `200`, `201`, and `221`), saving all figures and metric reports to `results/`:
+Run the default comparative study (records `100`, `200`, `201`, and `221`). Missing records are automatically downloaded from PhysioNet into `db/` on first run, and all figures and metric reports are saved to `results/`:
 
 ```bash
 python src/main.py
@@ -157,7 +158,13 @@ python src/main.py
 Other common commands:
 
 ```bash
-# Inspect all 48 local MIT-BIH records and their Normal / PVC beat counts
+# Download only the default 4 records into db/ without running analysis
+python src/main.py --download-only
+
+# Download all 48 MIT-BIH Arrhythmia Database records into db/
+python src/main.py --download-only --records all
+
+# Inspect locally cached MIT-BIH records and their Normal / PVC beat counts
 python src/main.py --list-records
 
 # Analyze specific records with a wider window and custom output directory
@@ -165,6 +172,9 @@ python src/main.py --records 106 119 200 208 233 --window 120 --output-dir resul
 
 # Display plots interactively in addition to saving them
 python src/main.py --records 200 --show
+
+# Run strictly offline (fail instead of downloading if a record is not in db/)
+python src/main.py --records 200 --no-download
 
 # Use PhysioNet .atr reference positions directly instead of XQRS
 python src/main.py --records 200 221 --use-reference
@@ -177,8 +187,8 @@ ecg-analysis --records 200 221
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--records` | `100 200 201 221` | One or more MIT-BIH record IDs to analyze |
-| `--db-dir` | `db` | Path to local MIT-BIH dataset directory |
+| `--records` | `100 200 201 221` | One or more MIT-BIH record IDs, or `all` for all 48 records |
+| `--db-dir` | `db` | Path to local MIT-BIH cache directory |
 | `--output-dir` | `results` | Output directory for PNG figures, `metrics_summary.json`, and `metrics_summary.csv` |
 | `--window` | `100` | Half-window size in samples around each R-peak (`2 * window` total) |
 | `--tolerance-ms` | `50.0` | XQRS-to-annotation matching tolerance in milliseconds |
@@ -188,10 +198,12 @@ ecg-analysis --records 200 221
 | `--normal-symbol` | `N` | Annotation symbol for regular beats |
 | `--arrhythmia-symbol` | `V` | Annotation symbol for arrhythmic beats (PVC) |
 | `--use-reference` | `False` | Use `.atr` reference positions directly instead of XQRS detection |
-| `--download` | `False` | Automatically download missing records from PhysioNet |
+| `--download-only` | `False` | Download requested `--records` from PhysioNet into `--db-dir` and exit |
+| `--no-download` | `False` | Disable automatic download from PhysioNet when records are missing locally |
+| `--overwrite-db` | `False` | Re-download records even if already cached (with `--download-only`) |
 | `--show` | `False` | Display generated plots interactively |
 | `--no-save` | `False` | Print metrics without saving files to disk |
-| `--list-records` | `False` | List available records and beat counts, then exit |
+| `--list-records` | `False` | List locally cached records and beat counts, then exit |
 
 ### Python API
 

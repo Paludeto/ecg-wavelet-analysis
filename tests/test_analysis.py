@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -14,7 +15,7 @@ from ecg_analysis.analysis import (
     compute_morphology,
     compute_stft,
 )
-from ecg_analysis.entry import DEFAULT_DB_DIR, ECGEntry
+from ecg_analysis.entry import DEFAULT_DB_DIR, ECGEntry, is_record_downloaded
 
 
 def test_compute_morphology_on_synthetic_signal() -> None:
@@ -72,16 +73,33 @@ def test_compute_stft_handles_zero_signal_and_short_windows_without_warnings() -
     assert np.all(result.frequencies_hz <= 60.0)
 
 
-def test_compare_record_pvc_has_lower_spectral_centroid_than_normal() -> None:
-    entry = ECGEntry(200, db_dir=DEFAULT_DB_DIR, use_reference_annotations=True)
+def test_compare_record_pvc_has_lower_spectral_centroid_than_normal(
+    synthetic_db_dir: Path,
+) -> None:
+    entry = ECGEntry(
+        900,
+        db_dir=synthetic_db_dir,
+        use_reference_annotations=True,
+        download=False,
+    )
     comparison = compare_record(entry, window_samples=100)
 
-    # Physiologically, wide PVC QRS complexes shift spectral energy to lower frequencies.
     assert comparison.arrhythmia.fft.spectral_centroid_hz < comparison.normal.fft.spectral_centroid_hz
     assert (
         comparison.arrhythmia.fft.low_band_energy_ratio
         > comparison.normal.fft.low_band_energy_ratio
     )
     payload = comparison.to_dict()
-    assert payload["record_id"] == "200"
+    assert payload["record_id"] == "900"
     assert payload["deltas"]["fft_centroid_diff_hz"] < 0
+
+
+@pytest.mark.skipif(
+    not is_record_downloaded("200", DEFAULT_DB_DIR),
+    reason="MIT-BIH record 200 is not downloaded locally",
+)
+def test_compare_record_on_mitdb_200() -> None:
+    entry = ECGEntry(200, db_dir=DEFAULT_DB_DIR, use_reference_annotations=True, download=False)
+    comparison = compare_record(entry, window_samples=100)
+    assert comparison.arrhythmia.fft.spectral_centroid_hz < comparison.normal.fft.spectral_centroid_hz
+    assert comparison.arrhythmia.cwt.peak_freq_hz < comparison.normal.cwt.peak_freq_hz

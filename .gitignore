@@ -173,6 +173,9 @@ cython_debug/
 # PyPI configuration file
 .pypirc
 
+# Downloaded MIT-BIH dataset (fetched on demand from PhysioNet)
+db/
+
 # Generated analysis outputs
 results/
 

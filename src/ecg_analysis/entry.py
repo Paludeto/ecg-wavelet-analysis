@@ -5,13 +5,23 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import numpy as np
 import wfdb
 from wfdb import processing
 
 DEFAULT_DB_DIR = Path(__file__).resolve().parent.parent.parent / "db"
+
+# Canonical 48 records of the PhysioNet MIT-BIH Arrhythmia Database.
+MITDB_RECORDS: tuple[str, ...] = (
+    "100", "101", "102", "103", "104", "105", "106", "107",
+    "108", "109", "111", "112", "113", "114", "115", "116",
+    "117", "118", "119", "121", "122", "123", "124", "200",
+    "201", "202", "203", "205", "207", "208", "209", "210",
+    "212", "213", "214", "215", "217", "219", "220", "221",
+    "222", "223", "228", "230", "231", "232", "233", "234",
+)
 
 # Standard MIT-BIH Arrhythmia Database beat annotation symbols (excluding non-beat rhythm/noise markers).
 BEAT_ANNOTATIONS: dict[str, str] = {
@@ -63,23 +73,73 @@ class BeatTemplate:
         return self.sample_offsets / self.fs
 
 
+def is_record_downloaded(record_id: int | str, db_dir: str | Path | None = None) -> bool:
+    """Return ``True`` if ``.hea``, ``.dat``, and ``.atr`` files exist locally."""
+    directory = Path(db_dir) if db_dir is not None else DEFAULT_DB_DIR
+    rec = str(record_id)
+    return all((directory / f"{rec}{ext}").is_file() for ext in (".hea", ".dat", ".atr"))
+
+
+def download_records(
+    records: Sequence[int | str] | str = "all",
+    db_dir: str | Path | None = None,
+    overwrite: bool = False,
+) -> list[str]:
+    """Download MIT-BIH Arrhythmia Database records from PhysioNet into ``db_dir``.
+
+    Only the required ``.hea``, ``.dat``, and ``.atr`` files are fetched.
+
+    Args:
+        records: List of record IDs (e.g., ``["100", "200"]``) or ``"all"`` for all 48
+            MIT-BIH records.
+        db_dir: Destination directory (defaults to ``db/`` at the repository root).
+        overwrite: Re-download records even if they already exist locally.
+
+    Returns:
+        List of record IDs that were downloaded during this call.
+    """
+    target_dir = Path(db_dir) if db_dir is not None else DEFAULT_DB_DIR
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    if isinstance(records, str):
+        requested = list(MITDB_RECORDS) if records.lower() == "all" else [records]
+    else:
+        normalized = [str(r) for r in records]
+        requested = (
+            list(MITDB_RECORDS)
+            if any(r.lower() == "all" for r in normalized)
+            else normalized
+        )
+
+    to_fetch = (
+        requested
+        if overwrite
+        else [rec for rec in requested if not is_record_downloaded(rec, target_dir)]
+    )
+
+    if not to_fetch:
+        return []
+
+    wfdb.dl_database(
+        "mitdb",
+        dl_dir=str(target_dir),
+        records=to_fetch,
+        annotators=["atr"],
+        keep_subdirs=False,
+        overwrite=overwrite,
+    )
+    return to_fetch
+
+
 def list_available_records(db_dir: str | Path | None = None) -> list[str]:
-    """Return sorted MIT-BIH record IDs available in ``db_dir``."""
+    """Return sorted MIT-BIH record IDs currently cached in ``db_dir``."""
     directory = Path(db_dir) if db_dir is not None else DEFAULT_DB_DIR
     if not directory.exists():
         return []
 
-    records_file = directory / "RECORDS"
-    if records_file.is_file():
-        records = [
-            line.strip()
-            for line in records_file.read_text(encoding="utf-8").splitlines()
-            if line.strip() and (directory / f"{line.strip()}.hea").is_file()
-        ]
-        if records:
-            return records
-
-    return sorted(p.stem for p in directory.glob("*.hea"))
+    return sorted(
+        p.stem for p in directory.glob("*.hea") if is_record_downloaded(p.stem, directory)
+    )
 
 
 class ECGEntry:
@@ -95,7 +155,8 @@ class ECGEntry:
             (18 samples at 360 Hz).
         use_reference_annotations: If ``True``, use reference ``.atr`` beat sample positions
             directly instead of running XQRS peak detection.
-        download: If ``True``, automatically download missing records from PhysioNet ``mitdb``.
+        download: If ``True`` (default), automatically download missing records from
+            PhysioNet ``mitdb`` into ``db_dir``.
     """
 
     def __init__(
@@ -105,7 +166,7 @@ class ECGEntry:
         channel: int = 0,
         tolerance_ms: float = 50.0,
         use_reference_annotations: bool = False,
-        download: bool = False,
+        download: bool = True,
     ) -> None:
         if tolerance_ms < 0:
             raise ValueError("tolerance_ms must be non-negative.")
@@ -169,13 +230,11 @@ class ECGEntry:
         counts = Counter(symbol for _, symbol in self._annotated_r_peaks)
         return dict(counts.most_common())
 
-    def _load_data(self, download: bool = False) -> None:
+    def _load_data(self, download: bool = True) -> None:
         record_path = self._db_dir / self._record_id
-        header_file = self._db_dir / f"{self._record_id}.hea"
 
-        if not header_file.is_file() and download:
-            self._db_dir.mkdir(parents=True, exist_ok=True)
-            wfdb.dl_database("mitdb", dl_dir=str(self._db_dir), records=[self._record_id])
+        if not is_record_downloaded(self._record_id, self._db_dir) and download:
+            download_records([self._record_id], db_dir=self._db_dir)
 
         try:
             self._record = wfdb.rdrecord(str(record_path), channels=[self._channel])
@@ -183,7 +242,8 @@ class ECGEntry:
         except FileNotFoundError as exc:
             raise FileNotFoundError(
                 f"Record '{self._record_id}' was not found in '{self._db_dir}'. "
-                "Verify the database path or pass download=True to fetch it from PhysioNet."
+                "Run with automatic download enabled (default) or fetch it with "
+                f"`python src/main.py --download-only --records {self._record_id}`."
             ) from exc
 
         self._signal_mv = np.asarray(self._record.p_signal[:, 0], dtype=np.float64)

@@ -2,6 +2,8 @@
 
 Usage:
     python src/main.py
+    python src/main.py --download-only --records 100 200 201 221
+    python src/main.py --download-only --records all
     python src/main.py --records 200 201 221 --output-dir results
     python src/main.py --list-records
 """

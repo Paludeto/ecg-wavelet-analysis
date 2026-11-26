@@ -39,8 +39,8 @@ Utilizando registros do **MIT-BIH Arrhythmia Database** (360 Hz), o projeto comp
 - **Alinhamento Robusto de Batimentos**: Combina o detector XQRS da biblioteca `wfdb` com correspondência um-para-um por vizinho mais próximo (tolerância padrão de ±50 ms) frente às anotações `.atr` da PhysioNet, atingindo taxa de correspondência de 96%–100% (além do modo opcional `--use-reference`).
 - **API Desacoplada de Processamento de Sinais**: Funções puras e testáveis (`compute_morphology`, `compute_fft`, `compute_stft`, `compute_cwt`, `compare_record`) separadas do carregamento de dados e da plotagem.
 - **Relatórios Automatizados**: Gera gráficos prontos para relatório em PNG (painéis individuais + painel resumo 2×3) e exporta métricas estruturadas em `metrics_summary.json` e `metrics_summary.csv` dentro de `results/`.
-- **Pronto para Uso Offline com Download Automático**: Inclui os 48 registros limpos da base MIT-BIH em `db/` para execução imediata sem internet, com suporte opcional a `--download` via PhysioNet.
-- **Testado e Sustentável**: Suíte completa em `pytest` cobrindo validação matemática em sinais sintéticos, casos de borda, renderização de gráficos e execução via linha de comando.
+- **Download Sob Demanda da Base**: Os arquivos brutos do MIT-BIH **não** ficam versionados no Git; registros ausentes são baixados automaticamente da PhysioNet para `db/` na primeira execução (ou previamente via `--download-only`).
+- **Testado e Sustentável**: Suíte autossuficiente em `pytest` (não exige o download da base para rodar) cobrindo validação matemática, casos de borda, renderização de gráficos e execução via linha de comando.
 
 ---
 
@@ -91,7 +91,7 @@ Saída padrão do pipeline nos quatro registros representativos da base MIT-BIH 
 
 ```text
 ecg-wavelet-analysis/
-├── db/                         # Base MIT-BIH Arrhythmia limpa (48 registros: .dat, .hea, .atr)
+├── db/                         # Registros MIT-BIH baixados sob demanda (ignorado no Git)
 ├── docs/
 │   └── images/                 # Figuras selecionadas para a documentação
 ├── src/
@@ -99,12 +99,13 @@ ecg-wavelet-analysis/
 │   └── ecg_analysis/
 │       ├── __init__.py         # API pública do pacote
 │       ├── __main__.py         # Execução como módulo (python -m ecg_analysis)
-│       ├── entry.py            # Classe ECGEntry, detecção XQRS, matching e janelamento
+│       ├── entry.py            # Classe ECGEntry, download da PhysioNet, XQRS e janelamento
 │       ├── analysis.py         # Cálculos morfológicos, FFT, STFT e CWT
 │       ├── plotting.py         # Gráficos em Matplotlib e painel comparativo
 │       └── cli.py              # Interface de linha de comando e exportação JSON/CSV
 ├── tests/
-│   ├── test_entry.py           # Testes de carregamento, matching e janelas
+│   ├── conftest.py             # Fixture autossuficiente com registro WFDB sintético
+│   ├── test_entry.py           # Testes de carregamento, download, matching e janelas
 │   ├── test_analysis.py        # Testes espectrais e tempo-frequência (sintéticos e MIT-BIH)
 │   └── test_plotting_and_cli.py# Testes de plotagem headless e CLI ponta a ponta
 ├── pyproject.toml              # Metadados do pacote, script de console e config do pytest
@@ -148,7 +149,7 @@ pip install -e ".[dev]"
 
 ### Interface de Linha de Comando (CLI)
 
-Execute o estudo comparativo padrão (registros `100`, `200`, `201` e `221`), salvando figuras e métricas em `results/`:
+Execute o estudo comparativo padrão (registros `100`, `200`, `201` e `221`). Registros ausentes são baixados automaticamente da PhysioNet para `db/` na primeira execução, e as figuras e métricas são salvas em `results/`:
 
 ```bash
 python src/main.py
@@ -157,7 +158,13 @@ python src/main.py
 Outros comandos úteis:
 
 ```bash
-# Listar todos os 48 registros locais da base MIT-BIH e suas contagens de batimentos N / V
+# Baixar apenas os 4 registros padrão para db/ sem executar a análise
+python src/main.py --download-only
+
+# Baixar todos os 48 registros da base MIT-BIH Arrhythmia para db/
+python src/main.py --download-only --records all
+
+# Listar os registros locais já em cache e suas contagens de batimentos N / V
 python src/main.py --list-records
 
 # Analisar registros específicos com janela maior e pasta de saída personalizada
@@ -165,6 +172,9 @@ python src/main.py --records 106 119 200 208 233 --window 120 --output-dir resul
 
 # Exibir gráficos interativamente além de salvá-los em disco
 python src/main.py --records 200 --show
+
+# Rodar estritamente offline (falha em vez de baixar se o registro não estiver em db/)
+python src/main.py --records 200 --no-download
 
 # Utilizar diretamente as posições de referência (.atr) da PhysioNet em vez do XQRS
 python src/main.py --records 200 221 --use-reference
@@ -177,8 +187,8 @@ ecg-analysis --records 200 221
 
 | Flag | Padrão | Descrição |
 | :--- | :--- | :--- |
-| `--records` | `100 200 201 221` | Um ou mais IDs de registros MIT-BIH para analisar |
-| `--db-dir` | `db` | Caminho para o diretório local da base MIT-BIH |
+| `--records` | `100 200 201 221` | Um ou mais IDs de registros MIT-BIH, ou `all` para todos os 48 registros |
+| `--db-dir` | `db` | Caminho para o diretório local de cache da base MIT-BIH |
 | `--output-dir` | `results` | Diretório de saída para figuras PNG, `metrics_summary.json` e `metrics_summary.csv` |
 | `--window` | `100` | Meia-janela em amostras ao redor do pico R (`2 * window` no total) |
 | `--tolerance-ms` | `50.0` | Tolerância (ms) no pareamento entre picos XQRS e anotações `.atr` |
@@ -188,10 +198,12 @@ ecg-analysis --records 200 221
 | `--normal-symbol` | `N` | Símbolo de anotação para batimentos regulares |
 | `--arrhythmia-symbol` | `V` | Símbolo de anotação para batimentos arrítmicos (CVP / PVC) |
 | `--use-reference` | `False` | Usa diretamente as posições `.atr` de referência em vez da detecção XQRS |
-| `--download` | `False` | Baixa automaticamente registros ausentes da PhysioNet |
+| `--download-only` | `False` | Baixa os `--records` solicitados da PhysioNet para `--db-dir` e encerra |
+| `--no-download` | `False` | Desativa o download automático da PhysioNet quando faltarem registros locais |
+| `--overwrite-db` | `False` | Baixa novamente registros já existentes em cache (com `--download-only`) |
 | `--show` | `False` | Exibe os gráficos interativamente na tela |
 | `--no-save` | `False` | Imprime as métricas sem gravar arquivos em disco |
-| `--list-records` | `False` | Lista os registros disponíveis com contagem de batimentos e encerra |
+| `--list-records` | `False` | Lista os registros em cache local com contagem de batimentos e encerra |
 
 ### API Python
 

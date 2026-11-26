@@ -15,7 +15,14 @@ from ecg_analysis.analysis import (
     compute_morphology,
     compute_stft,
 )
-from ecg_analysis.entry import BEAT_ANNOTATIONS, ECGEntry, list_available_records
+from ecg_analysis.entry import (
+    BEAT_ANNOTATIONS,
+    MITDB_RECORDS,
+    ECGEntry,
+    download_records,
+    is_record_downloaded,
+    list_available_records,
+)
 from ecg_analysis.plotting import (
     plot_average_waveforms,
     plot_comparison_dashboard,
@@ -32,6 +39,7 @@ __all__ = [
     "CWTResult",
     "ECGEntry",
     "FFTResult",
+    "MITDB_RECORDS",
     "MorphologyMetrics",
     "RecordComparison",
     "STFTResult",
@@ -41,6 +49,8 @@ __all__ = [
     "compute_fft",
     "compute_morphology",
     "compute_stft",
+    "download_records",
+    "is_record_downloaded",
     "list_available_records",
     "plot_average_waveforms",
     "plot_comparison_dashboard",

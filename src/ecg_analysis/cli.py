@@ -11,7 +11,13 @@ from typing import Sequence
 import matplotlib
 
 from ecg_analysis.analysis import RecordComparison, compare_record
-from ecg_analysis.entry import DEFAULT_DB_DIR, ECGEntry, list_available_records
+from ecg_analysis.entry import (
+    DEFAULT_DB_DIR,
+    MITDB_RECORDS,
+    ECGEntry,
+    download_records,
+    list_available_records,
+)
 from ecg_analysis.plotting import (
     plot_average_waveforms,
     plot_comparison_dashboard,
@@ -36,7 +42,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--records",
         nargs="+",
         default=DEFAULT_RECORDS,
-        help=f"MIT-BIH record IDs to analyze (default: {' '.join(DEFAULT_RECORDS)}).",
+        help=(
+            f"MIT-BIH record IDs to analyze or download, or 'all' for all 48 records "
+            f"(default: {' '.join(DEFAULT_RECORDS)})."
+        ),
     )
     parser.add_argument(
         "--db-dir",
@@ -98,9 +107,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Use PhysioNet .atr reference positions directly instead of XQRS R-peak detection.",
     )
     parser.add_argument(
-        "--download",
+        "--download-only",
         action="store_true",
-        help="Automatically download missing records from PhysioNet.",
+        help="Download the requested --records from PhysioNet into --db-dir and exit.",
+    )
+    parser.add_argument(
+        "--no-download",
+        action="store_true",
+        help="Disable automatic PhysioNet download when a record is missing locally.",
+    )
+    parser.add_argument(
+        "--overwrite-db",
+        action="store_true",
+        help="Re-download existing records when used with --download-only.",
     )
     parser.add_argument(
         "--show",
@@ -178,14 +197,24 @@ def _write_csv_summary(comparisons: list[RecordComparison], csv_path: Path) -> N
 def _print_available_records(db_dir: Path, normal_symbol: str, arrhythmia_symbol: str) -> None:
     records = list_available_records(db_dir)
     if not records:
-        print(f"No MIT-BIH records found in '{db_dir}'.")
+        print(f"No MIT-BIH records are cached locally in '{db_dir}'.")
+        print(f"Official MIT-BIH records ({len(MITDB_RECORDS)} total): {', '.join(MITDB_RECORDS)}")
+        print("Download default records: python src/main.py --download-only")
+        print("Download full database:   python src/main.py --download-only --records all")
         return
 
-    print(f"Found {len(records)} records in '{db_dir}':")
+    print(
+        f"Found {len(records)}/{len(MITDB_RECORDS)} MIT-BIH records cached locally in '{db_dir}':"
+    )
     print(f"{'Record':<8} {'Lead':<8} {'Total Beats':>12} {normal_symbol:>10} {arrhythmia_symbol:>10}")
     print("-" * 54)
     for rec_id in records:
-        entry = ECGEntry(rec_id, db_dir=db_dir, use_reference_annotations=True)
+        entry = ECGEntry(
+            rec_id,
+            db_dir=db_dir,
+            use_reference_annotations=True,
+            download=False,
+        )
         counts = entry.annotation_counts
         print(
             f"{rec_id:<8} {entry.lead_name:<8} {entry.reference_beat_count:>12} "
@@ -220,12 +249,32 @@ def _print_comparison_table(comparisons: list[RecordComparison]) -> None:
     print()
 
 
+def _resolve_records(records_arg: Sequence[str]) -> list[str]:
+    if any(r.lower() == "all" for r in records_arg):
+        return list(MITDB_RECORDS)
+    return list(records_arg)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
     if args.list_records:
         _print_available_records(args.db_dir, args.normal_symbol, args.arrhythmia_symbol)
+        return 0
+
+    target_records = _resolve_records(args.records)
+
+    if args.download_only:
+        fetched = download_records(
+            records=target_records,
+            db_dir=args.db_dir,
+            overwrite=args.overwrite_db,
+        )
+        if fetched:
+            print(f"Downloaded {len(fetched)} record(s) to '{args.db_dir.resolve()}': {', '.join(fetched)}")
+        else:
+            print(f"All {len(target_records)} requested record(s) are already cached in '{args.db_dir.resolve()}'.")
         return 0
 
     if not args.show:
@@ -236,14 +285,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     comparisons: list[RecordComparison] = []
     skipped: list[tuple[str, str]] = []
 
-    for rec_id in args.records:
+    for rec_id in target_records:
         try:
             entry = ECGEntry(
                 record_id=rec_id,
                 db_dir=args.db_dir,
                 tolerance_ms=args.tolerance_ms,
                 use_reference_annotations=args.use_reference,
-                download=args.download,
+                download=not args.no_download,
             )
             comp = compare_record(
                 entry,
